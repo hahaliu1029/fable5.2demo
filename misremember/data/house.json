@@ -39,6 +39,24 @@
     "book_a": { "color": "#7b2b25" }, "book_b": { "color": "#2f4a3a" }, "book_c": { "color": "#b08a3c" }, "book_d": { "color": "#2c3a5a" },
     "paint_pantry": { "color": "#cfc8ad" },
     "tin_a": { "color": "#a8342a", "gloss": 0.5 }, "tin_b": { "color": "#d9cfa8", "gloss": 0.5 }, "tin_c": { "color": "#3f5f4a", "gloss": 0.5 },
+    "lawn": { "color": "#4f7a3a", "tex": "lawn", "tile": 1.6 },
+    "mural": { "color": "#3d4f7c", "tex": "mural", "tile": 3.2 },
+    "sky_ceiling": { "color": "#2f3f6e", "tex": "sky_ceiling", "tile": 3.2 },
+    "win_inside": { "color": "#c9a860", "tex": "window_inside", "fit": true, "emit": 2.4 },
+    "bark": { "color": "#2e2118" },
+    "fence": { "color": "#7b5a3a", "tex": "floor_oak", "tile": 1.3, "tint": "#a58a6c" },
+    "sheet": { "color": "#d9d3c4" },
+    "stone": { "color": "#8b877d" },
+    "conker": { "color": "#5a2913", "gloss": 0.7 },
+    "easel_garden": { "color": "#3a4f86", "tex": "window_garden", "fit": true },
+    "easel_street": { "color": "#34477c", "tex": "window_street", "fit": true },
+    "easel_blank": { "color": "#dcd6c6", "tex": "canvas_blank", "fit": true },
+    "paper_living": { "color": "#d8ccb0", "tex": "wallpaper_living", "tile": 1.1 },
+    "carpet_living": { "color": "#8a6a34", "tex": "carpet_living", "tile": 1.2 },
+    "sofa": { "color": "#5b3a26" },
+    "tv": { "color": "#9fb0cf", "tex": "@static", "fit": true, "emit": 1.3 },
+    "easel_photo": { "color": "#b9a07c", "tex": "family_photo_01", "fit": true },
+    "card": { "color": "#e8e2d2", "tex": "photo_alone", "fit": true },
     "host_cloth": { "color": "#17140f" }, "host_skin": { "color": "#b8a892", "gloss": 0.25 },
     "unbuilt": { "color": "#808080", "tex": "@grid", "tile": 1.0 }
   },
@@ -117,6 +135,82 @@
         { "p": "bulb", "at": [0.95, 1.1], "drop": 0.5, "w": 20 }
       ],
       "cam": { "at": [0.95, 2.1, 1.6], "look": [0.9, 0.2, 1.0] }
+    },
+    "living": {
+      "size": [4.6, 4.4, 2.5], "floor": "carpet_living", "wall": "paper_living", "lm": 2048,
+      "doors": [ { "id": "hall", "wall": "E", "at": 1.2 } ],
+      "windows": [ { "wall": "N", "at": 2.7, "w": 1.4, "sill": 0.95, "h": 1.2, "mat": "win_street" } ],
+      "props": [
+        { "p": "sofa", "at": [0.47, 2.2], "rot": 90 },
+        { "p": "tv", "at": [4.36, 3.3], "rot": -90 },
+        { "p": "coffee", "at": [3.0, 2.5], "rot": 90 },
+        { "p": "bedside", "at": [0.3, 4.1], "lamp": 30 },
+        { "p": "pendant", "at": [2.4, 2.2], "drop": 0.42, "w": 44 },
+        { "p": "shelf", "at": [3.0, 0.0], "rot": 0, "z": 1.45 }
+      ],
+      "cam": { "at": [4.2, 0.4, 1.6], "look": [1.0, 2.6, 1.0] }
+    },
+    "garden": {
+      "size": [6.4, 7.2, 3.2], "floor": "lawn", "wall": "mural", "ceil": "sky_ceiling", "curtains": false, "lm": 2048,
+      "doors": [
+        { "id": "front", "wall": "N", "at": 3.2, "w": 0.92 },
+        { "id": "back", "wall": "S", "at": 3.2, "veil": true }
+      ],
+      "windows": [
+        { "wall": "N", "at": 1.25, "w": 1.5, "sill": 1.0, "h": 1.15, "mat": "win_inside" },
+        { "wall": "N", "at": 5.15, "w": 1.5, "sill": 1.0, "h": 1.15, "mat": "win_inside" }
+      ],
+      "props": [
+        { "p": "pendant", "at": [3.2, 4.9], "drop": 0.75, "w": 330 },
+        { "p": "tree", "at": [3.3, 2.7] },
+        { "p": "fence", "at": [0, 0], "gap": [2.55, 3.85] },
+        { "p": "line", "at": [1.35, 2.2], "len": 2.7 },
+        { "p": "bench", "at": [5.72, 4.4], "rot": -90 },
+        { "p": "stones", "at": [0, 0], "at_each": [[3.2, 6.5], [3.35, 5.85], [3.15, 5.2], [3.3, 4.55], [3.6, 3.95]] }
+      ],
+      "cam": { "at": [5.6, 6.6, 1.6], "look": [2.6, 2.2, 1.3] }
+    },
+    "backstage": {
+      "size": [5.2, 3.2, 3.2], "floor": "unbuilt", "wall": "unbuilt", "ceil": "unbuilt", "bare": true, "boost": 2.2, "lm": 1024,
+      "doors": [ { "id": "garden", "wall": "N", "at": 2.6 } ],
+      "windows": [],
+      "props": [
+        { "p": "brace", "at": [1.2, 3.2], "rot": 180 },
+        { "p": "brace", "at": [4.1, 3.2], "rot": 180 },
+        { "p": "easel", "at": [1.0, 0.75], "rot": 160, "mat": "easel_garden" },
+        { "p": "easel", "at": [2.6, 0.6], "rot": 180, "mat": "easel_blank" },
+        { "p": "easel", "at": [4.2, 0.75], "rot": 200, "mat": "easel_street" },
+        { "p": "paint", "at": [3.45, 1.0] },
+        { "p": "stool", "at": [1.85, 1.15] },
+        { "p": "bulb", "at": [2.6, 1.7], "drop": 0.6, "w": 95 }
+      ],
+      "cam": { "at": [2.6, 3.0, 1.6], "look": [2.6, 0.4, 1.1] }
+    },
+    "workshop": {
+      "size": [5.6, 4.6, 2.8], "floor": "unbuilt", "wall": "unbuilt", "ceil": "unbuilt", "bare": true, "boost": 2.2, "lm": 1024,
+      "doors": [ { "id": "hall", "wall": "S", "at": 2.8 } ],
+      "windows": [],
+      "props": [
+        { "p": "table", "at": [2.8, 4.1], "size": [2.3, 0.75] },
+        { "p": "paint", "at": [2.1, 4.1], "lift": 0.74 },
+        { "p": "books", "at": [3.4, 4.15], "rot": 15 },
+        { "p": "easel", "at": [4.7, 3.7], "rot": 215, "mat": "easel_photo" },
+        { "p": "easel", "at": [0.9, 3.75], "rot": 150, "mat": "easel_blank" },
+        { "p": "brace", "at": [0.0, 1.2], "rot": -90 },
+        { "p": "brace", "at": [5.6, 1.4], "rot": 90 },
+        { "p": "stool", "at": [3.9, 3.3] },
+        { "p": "bulb", "at": [2.8, 3.3], "drop": 0.6, "w": 85 },
+        { "p": "bulb", "at": [2.8, 1.2], "drop": 0.6, "w": 45 }
+      ],
+      "cam": { "at": [2.8, 0.4, 1.6], "look": [2.8, 4.0, 1.0] }
+    },
+    "void": {
+      "size": [26, 26, 5], "floor": "unbuilt", "wall": "unbuilt", "ceil": "unbuilt", "bare": true, "boost": 3.0, "lm": 512,
+      "doors": [ { "id": "hall", "wall": "N", "at": 13 } ],
+      "windows": [],
+      "props": [],
+      "lights": [ { "at": [13, 22, 4.2], "w": 500, "color": [0.85, 0.9, 1.0], "r": 0.5 }, { "at": [13, 9, 4.5], "w": 700, "color": [0.85, 0.9, 1.0], "r": 0.5 } ],
+      "cam": { "at": [13, 25, 1.6], "look": [13, 5, 1.6] }
     },
     "nook": {
       "size": [1.6, 2.2, 2.3], "floor": "unbuilt", "wall": "unbuilt", "ceil": "unbuilt", "bare": true, "boost": 2.6, "lm": 512,

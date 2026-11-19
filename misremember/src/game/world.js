@@ -39,6 +39,8 @@ varying vec3 vRoomPos; varying vec3 vRoomN;`)
   };
 }
 
+const TILED = new Map();
+
 class RoomMaterials {
   constructor(lightmap, assets, size) {
     const [w, d, h] = size;
@@ -57,8 +59,16 @@ class RoomMaterials {
 
   map(spec) {
     if (!spec.tex) return null;
-    const t = this.assets.tex(spec.tex, { wrap: spec.fit ? 'clamp' : spec.wrap });
-    if (t && !spec.fit) t.repeat.set(1 / (spec.tile ?? 1), 1 / (spec.tile ?? 1));
+    let t = this.assets.tex(spec.tex, { wrap: spec.fit ? 'clamp' : spec.wrap });
+    // the same image at a different scale (wallpaper reused as dress fabric) needs its own texture object
+    if (t && !spec.fit) {
+      const key = `${spec.tex}@${spec.tile ?? 1}`;
+      if (!TILED.has(key)) { const c = t.clone(); c.needsUpdate = true; TILED.set(key, c); } // never retile the shared original
+      t = TILED.get(key);
+    }
+    // UVs are in metres; the offset keeps the image upright from the floor up (glTF flips v), which matters for
+    // anything with a top and a bottom, like the painted sky
+    if (t && !spec.fit) { t.repeat.set(1 / (spec.tile ?? 1), 1 / (spec.tile ?? 1)); t.offset.y = 1 - 1 / (spec.tile ?? 1); }
     return t;
   }
 
@@ -74,7 +84,7 @@ class RoomMaterials {
     } else {
       m = new THREE.MeshBasicMaterial({ map, color: map ? (spec.tint ?? '#ffffff') : spec.color, lightMap: this.lightmap, lightMapIntensity: Math.PI * LIGHT_RANGE * this.boost });
       if ((spec.gloss ?? 0) > 0.3) addReflection(m, this.reflect, spec.gloss);
-      if (name.startsWith('curtain') || name === 'shade') m.side = THREE.DoubleSide;
+      if (name.startsWith('curtain') || name === 'shade' || name === 'sheet') m.side = THREE.DoubleSide;
     }
     this.cache.set(key, this.register(m));
     return m;
@@ -89,6 +99,13 @@ class RoomMaterials {
     const m = new THREE.MeshStandardMaterial({ map, color: map ? '#ffffff' : spec.color, roughness: 1 - (spec.gloss ?? 0.05), metalness: name === 'brass' || name === 'metal' ? 0.35 : 0 });
     this.cache.set(key, this.register(m));
     return m;
+  }
+
+  // Dims the room's baked light and switches its lamps off (the garden's sky has a switch).
+  light(f) {
+    for (const m of this.all) if (m.lightMap) m.lightMapIntensity = Math.PI * LIGHT_RANGE * this.boost * f;
+    const glow = this.cache.get('b:glow_warm');
+    if (glow) glow.color.set(HOUSE.materials.glow_warm.color).multiplyScalar(f < 1 ? 0.04 : 3.0);
   }
 
   stencil(ref) {
@@ -132,6 +149,7 @@ export class World {
     this.events = events;
     this.rooms = {};
     this.current = 'hall';
+    this.dark = false;
     this.visible = new Set();
     this.tmp = new THREE.Vector3();
     this.masks = new THREE.Group();
@@ -174,6 +192,18 @@ export class World {
   }
 
   door(room, id) { return this.rooms[room].doors[id]; }
+
+  // The garden's sky can be switched off. Scenery that is only paint stops being there in the dark.
+  setDark(dark) {
+    this.dark = dark;
+    this.dim('garden', dark ? 0.025 : 1);
+  }
+
+  // Scales a room's baked light, and tells the renderer how much real-time light its loose props should get.
+  dim(room, f) {
+    this.rooms[room].lightFactor = f;
+    this.rooms[room].mats.light(f);
+  }
 
   // Photographs each room from its middle into a cube map: the source of floor reflections and of the light
   // that falls on loose props.
@@ -222,7 +252,7 @@ export class World {
   // Door ids of the current room that can be walked through right now.
   passable(eyesClosed) {
     return Object.values(this.rooms[this.current].doors)
-      .filter((d) => d.state.ends.length === 2 && (d.state.open > 0.8 || (d.state.veil === 'eyes' && eyesClosed) || (d.state.veil === 'seen' && d.state.clear)))
+      .filter((d) => d.state.ends.length === 2 && (d.state.open > 0.8 || (d.state.veil === 'eyes' && eyesClosed) || (d.state.veil === 'seen' && d.state.clear) || (d.state.veil === 'dark' && this.dark)))
       .map((d) => d.id);
   }
 
@@ -240,8 +270,10 @@ export class World {
     const fresh = (ends) => ({ veil: 'none', open: 0, target: 0, opener: null, ends, unseen: 0, pendingUnveil: false });
     const a = this.door(roomA, idA);
     const b = this.door(roomB, idB);
-    const old = this.other(roomB, b);
-    if (old && old.door !== a) old.door.state = fresh([{ room: old.room.name, id: old.door.id }]);
+    for (const [room, door, keep] of [[roomB, b, a], [roomA, a, b]]) { // whatever either end was joined to is cut loose
+      const old = this.other(room, door);
+      if (old && old.door !== keep) old.door.state = fresh([{ room: old.room.name, id: old.door.id }]);
+    }
     a.state = fresh([{ room: roomA, id: idA }, { room: roomB, id: idB }]);
     b.state = a.state;
   }
@@ -321,7 +353,7 @@ export class World {
       const o = this.other(cur.name, d);
       d.T = o ? attach(d.frame, o.door.frame) : null;
       if (!o || this.visible.has(o.room.name)) continue;
-      if (!(d.state.open > 0 || (d.state.veil === 'eyes' && eyesClosed) || (d.state.veil === 'seen' && d.state.clear))) continue;
+      if (!(d.state.open > 0 || (d.state.veil === 'eyes' && eyesClosed) || (d.state.veil === 'seen' && d.state.clear) || (d.state.veil === 'dark' && this.dark))) continue;
       const g = o.room.group;
       g.visible = true;
       g.position.set(d.T.tx, 0, -d.T.ty);
@@ -342,8 +374,11 @@ export class World {
       if (camWorld) room.mats.reflect.uCam.value.copy(room.group.worldToLocal(this.tmp.copy(camWorld)));
       for (const d of Object.values(room.doors)) {
         const st = d.state;
-        const veiled = st.veil === 'solid' || (st.veil === 'eyes' && !eyesClosed) || (st.veil === 'seen' && !st.clear);
-        const blind = st.veil === 'eyes' || st.veil === 'seen';
+        // seen from a third room, the dark doorway's far side is not drawn, so its scenery stays up
+        const beyond = this.other(name, d);
+        const undrawn = name !== cur.name && beyond && !this.visible.has(beyond.room.name);
+        const veiled = st.veil === 'solid' || (st.veil === 'eyes' && !eyesClosed) || (st.veil === 'seen' && (!st.clear || undrawn)) || (st.veil === 'dark' && (!this.dark || undrawn));
+        const blind = st.veil === 'eyes' || st.veil === 'seen' || st.veil === 'dark';
         if (d.veil) d.veil.visible = veiled;
         if (d.arch) d.arch.visible = !veiled && !blind;
         // rooms are only drawn one doorway deep, so a neighbour's other doors always look shut

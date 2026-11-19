@@ -59,6 +59,7 @@ world.link('hall', 'kitchen', 'kitchen', 'hall');
 world.link('hall', 'bed', 'bedroom', 'hall');
 world.link('bedroom', 'nook', 'nook', 'bedroom', 'eyes');
 world.link('kitchen', 'pantry', 'pantry', 'kitchen', 'solid');
+world.link('garden', 'back', 'backstage', 'garden', 'dark');
 const content = populate(world, assets);
 const drift = createDrift();
 for (const [id, s] of Object.entries(content.slots)) drift.add({ id, room: s.room, value: s.value });
@@ -73,10 +74,12 @@ const eyes = { amount: 1, held: false, forced: 0, atClosed: [] };
 const keys = new Set();
 let story = initial();
 const anchors = new Set(); // drift slots held true by an anchor
-const ANCHORS = { watch: ['kitchen.clock', 'kitchen.chairs', 'kitchen.photo'], rings: ['kitchen.chairs', 'kitchen.photo', 'kitchen.frames'] };
+const ANCHORS = { watch: ['kitchen.clock', 'kitchen.chairs', 'kitchen.photo'], rings: ['kitchen.chairs', 'kitchen.photo', 'kitchen.frames'], conker: ['kitchen.window', 'bedroom.window'], card: ['living.guests'] };
 // doorways that lead to the bedroom whenever they are opened (from the second evening, nearly all of them)
 const toBedroom = new Set(['bed']);
 let watchTaken = false;
+let guestReset = false;
+let makerCued = false;
 let asleep = false;
 let started = false;
 let ended = false;
@@ -103,6 +106,7 @@ function forceBlink(secs = 0.45, then = null) {
 }
 
 function dispatch(ev) {
+  if (ended || (asleep && ev.type !== 'wake')) return; // nothing happens after an ending, or during the night
   const { state, effects } = advance(story, ev);
   story = state;
   for (const fx of effects) {
@@ -117,7 +121,32 @@ function dispatch(ev) {
     else if (fx.type === 'unveil') world.door(fx.room, fx.door).state.pendingUnveil = true;
     else if (fx.type === 'blink') forceBlink(0.6);
     else if (fx.type === 'say') say(fx.text);
-    else if (fx.type === 'anchor' && fx.item === 'rings') {
+    else if (fx.type === 'stage') stage(fx.pins);
+    else if (fx.type === 'pin') {
+      const mesh = content[fx.item];
+      world.rooms.hall.group.add(mesh);
+      mesh.scale.setScalar(1);
+      mesh.position.copy(toThree(0.42 + fx.index * 0.32, 7.12, fx.item === 'card' ? 0.062 : 0.002));
+      mesh.rotation.set(0, fx.item === 'card' ? 0 : fx.index, 0);
+      audio?.settle();
+      if (audio && fx.item === 'watch') { audio.emitters.watch.carried = false; audio.emitters.watch.pos = [0.42, 7.12, 0.02]; }
+    } else if (fx.type === 'guests') guestReset = true; // they go back to the wall once nobody can see them
+    else if (fx.type === 'anchor' && fx.item === 'card') {
+      for (const id of ANCHORS.card) anchors.add(id);
+      world.rooms.living.group.add(content.card);
+      content.card.scale.setScalar(1);
+      content.card.position.copy(toThree(4.3, 3.3, 1.052));
+      content.card.rotation.set(-0.12, Math.PI / 2, 0, 'YXZ');
+      audio?.settle();
+    } else if (fx.type === 'sun') { world.setDark(!fx.on); lastRoom = null; audio?.latch(1); }
+    else if (fx.type === 'anchor' && fx.item === 'conker') {
+      for (const id of ANCHORS.conker) anchors.add(id);
+      world.rooms.kitchen.group.add(content.conker);
+      content.conker.scale.setScalar(1);
+      content.conker.position.copy(toThree(-0.02, 2.75, 1.0));
+      content.conker.rotation.set(0, 0, 0);
+      audio?.settle();
+    } else if (fx.type === 'anchor' && fx.item === 'rings') {
       for (const id of ANCHORS.rings) anchors.add(id);
       world.rooms.kitchen.group.add(content.rings);
       content.rings.scale.setScalar(1);
@@ -137,13 +166,38 @@ function dispatch(ev) {
 }
 
 function finish(fx) {
+  if (ended) return;
   ended = true;
   eyes.forced = 1e9;
   audio?.fade(0.0, 4);
-  $('endTitle').textContent = 'END OF THE SECOND EVENING';
-  $('endSub').textContent = fx.anchored ? 'Three places were laid tonight. There were only ever three.' : 'The table is still being counted.';
-  $('endBody').innerHTML = 'Evening three — OUTSIDE — has not been remembered yet.';
+  const END = {
+    stay: ['YOU STAY', 'It keeps trying. Every evening it gets a little closer.', fx.saw ? 'You know what is behind the last door.' : 'The last door never held.'],
+    leave: ['YOU LEAVE', fx.blessed ? 'It let you go. Behind you, one lit doorway in nothing.' : 'Behind you, one lit doorway in nothing. It is still laying the table.',
+      fx.saw ? 'It never did get you right.' : 'You never saw what it was making.'],
+    teach: ['YOU SHOW IT', 'You tell it everything, and it listens. It gets you exactly right.', 'That is the frightening part.'],
+  }[fx.ending];
+  $('endTitle').textContent = END[0];
+  $('endSub').textContent = END[1];
+  $('endBody').innerHTML = `${END[2]}<br><br>MISREMEMBER`;
   setTimeout(() => { $('end').style.opacity = 1; document.exitPointerLock?.(); }, 1400);
+}
+
+// The last door, by how many true things are holding it.
+function stage(pins) {
+  const door = world.door('hall', 'bath');
+  if (pins === 0) { // not even there while you look; and it only leads back to your own room
+    world.relink('hall', 'bath', 'bedroom', 'hall');
+    world.door('hall', 'bath').state.veil = 'seen';
+    return;
+  }
+  if (pins === 1) { // it stays, but will not open
+    world.relink('hall', 'bed', 'bedroom', 'hall');
+    door.state = { veil: 'none', open: 0, target: 0, opener: null, ends: [{ room: 'hall', id: 'bath' }], unseen: 0, pendingUnveil: false };
+    return;
+  }
+  if (door.state.ends.length < 2) world.relink('hall', 'bath', 'workshop', 'hall');
+  world.dim('workshop', [0.03, 0.4, 1][pins - 2]);
+  lastRoom = null;
 }
 
 // Sleep: the eyes stay shut behind a title card while the house is rearranged for the next evening.
@@ -151,14 +205,63 @@ function night(fx) {
   asleep = true;
   drift.clearAll(); // nothing left over from this evening may land during the next
   eyes.forced = 8;
-  $('endTitle').textContent = 'EVENING TWO';
-  $('endSub').textContent = 'count';
-  $('endBody').innerHTML = fx.watch === 'placed' ? 'The kitchen held still last night.' : fx.watch === 'held' ? 'You fell asleep holding the watch.' : 'The kitchen was still wrong when you slept.';
+  $('endTitle').textContent = { 2: 'EVENING TWO', 3: 'EVENING THREE', 4: 'EVENING FOUR', 5: 'EVENING FIVE' }[fx.evening];
+  $('endSub').textContent = { 2: 'count', 3: 'outside', 4: 'guests', 5: 'the room you never remembered' }[fx.evening];
+  $('endBody').innerHTML = fx.evening === 5
+    ? (fx.card ? 'They went back into the photograph last night.' : 'They were still standing in the living room when you slept.')
+    : fx.evening === 4
+    ? (fx.conker ? 'The windows showed nothing last night.' : 'Something was at the glass when you slept.')
+    : fx.evening === 3
+    ? (fx.rings ? 'Three places were laid last night.' : 'The table was still being counted when you slept.')
+    : fx.watch === 'placed' ? 'The kitchen held still last night.' : fx.watch === 'held' ? 'You fell asleep holding the watch.' : 'The kitchen was still wrong when you slept.';
   setTimeout(() => { $('end').style.opacity = 1; }, 900);
   setTimeout(() => {
-    anchors.clear();
-    if (fx.watch === 'placed') anchors.add('kitchen.clock');
-    if (fx.watch === 'held') { // it is on the bedside table in the morning, and it has stopped being listened to
+    for (const item of ['watch', 'rings', 'conker', 'card']) { // anything still in the hand is on the desk in the morning
+      const mesh = content[item];
+      if (mesh.parent !== camera) continue;
+      world.rooms.bedroom.group.add(mesh);
+      mesh.scale.setScalar(1);
+      mesh.position.copy(toThree(3.1 + ['watch', 'rings', 'conker', 'card'].indexOf(item) * 0.12, 2.75, 0.742));
+      mesh.rotation.set(0, 0.4, 0);
+      if (audio && item === 'watch') { audio.emitters.watch.carried = false; audio.emitters.watch.room = 'bedroom'; audio.emitters.watch.pos = [3.1, 2.75, 0.75]; }
+    }
+    if (fx.evening === 5) {
+      toBedroom.delete('bath');
+      world.relink('hall', 'bed', 'bedroom', 'hall');
+      world.relink('hall', 'front', 'void', 'hall'); // outside has been taken down: the front door opens on what was never built
+      // the true things that were set down are waiting on the hall table
+      fx.truths.forEach((item, i) => {
+        const mesh = content[item];
+        world.rooms.hall.group.add(mesh);
+        mesh.visible = true;
+        mesh.scale.setScalar(1);
+        mesh.position.copy(toThree(1.6, 2.24 + i * 0.16, item === 'card' ? 0.835 : 0.772));
+        mesh.rotation.set(0, item === 'card' ? Math.PI / 2 : 0.4 + i, 0);
+      });
+      if (audio && fx.truths.includes('watch')) { audio.emitters.watch.room = 'hall'; audio.emitters.watch.pos = [1.6, 2.24, 0.78]; }
+    } else if (fx.evening === 4) {
+      toBedroom.delete('living');
+      world.relink('hall', 'bed', 'bedroom', 'hall'); // in case the living room door was the one last leading to the bedroom
+      world.relink('hall', 'living', 'living', 'hall'); // the living room is finished
+      if (world.dark) world.setDark(false);
+      if (content.conker.parent === camera) { // fell asleep holding it
+        world.rooms.bedroom.group.add(content.conker);
+        content.conker.scale.setScalar(1);
+        content.conker.position.copy(toThree(3.3, 2.75, 0.742));
+      }
+    } else if (fx.evening === 3) {
+      world.link('hall', 'front', 'garden', 'front'); // the front door has somewhere to go now
+      if (content.rings.parent === camera) { // fell asleep holding them: they are on the desk in the morning
+        world.rooms.bedroom.group.add(content.rings);
+        content.rings.scale.setScalar(1);
+        content.rings.position.copy(toThree(3.3, 2.75, 0.742));
+        content.rings.rotation.set(0, 0.4, 0);
+      }
+    } else {
+      anchors.clear();
+      if (fx.watch === 'placed') anchors.add('kitchen.clock');
+    }
+    if (fx.evening === 2 && fx.watch === 'held') { // it is on the bedside table in the morning, and it has stopped being listened to
       world.rooms.bedroom.group.add(content.watch);
       content.watch.scale.setScalar(1);
       content.watch.position.copy(toThree(0.64, 3.6, 0.546));
@@ -166,10 +269,10 @@ function night(fx) {
       if (audio) { audio.emitters.watch.room = 'bedroom'; audio.emitters.watch.pos = [0.64, 3.6, 0.55]; audio.emitters.watch.carried = false; }
     }
     for (const room of Object.values(world.rooms)) for (const d of Object.values(room.doors)) { d.state.open = 0; d.state.target = 0; d.state.opener = null; }
-    for (const id of ['living', 'bath', 'extra1', 'extra2']) toBedroom.add(id);
+    if (fx.evening === 2) for (const id of ['living', 'bath', 'extra1', 'extra2']) toBedroom.add(id);
     world.current = 'bedroom';
     player.pos = [1.9, 1.45]; player.yaw = Math.PI; player.pitch = 0;
-    content.layTable();
+    if (fx.evening === 2) content.layTable();
     host.active = false; host.cool = 30; content.host.visible = false;
     dispatch({ type: 'wake' });
   }, 3200);
@@ -238,6 +341,10 @@ function interactables() {
     if (st.veil !== 'none' || st.open > 0 || st.target > 0) continue;
     const linked = st.ends.length === 2;
     const home = cur.name === 'hall' && toBedroom.has(d.id); // every such door opens onto your own room
+    if (cur.name === 'hall' && d.id === 'bath' && story.evening === 5 && !linked) {
+      list.push({ pos: [d.frame.inner[0], d.frame.inner[1], 1.45], cone: 0.55, reach: 2.0, label: 'open', act: () => { audio?.rattle(); say('It will not hold. It needs more that is true.'); } });
+      continue;
+    }
     list.push({
       pos: [d.frame.inner[0], d.frame.inner[1], 1.45], cone: 0.55, reach: 2.0, label: 'open',
       act: () => {
@@ -252,10 +359,35 @@ function interactables() {
   }
   if (cur.name === 'kitchen') {
     if (story.evening === 1 && !story.ate) list.push({ pos: [2.55, 2.08, 0.78], cone: 0.3, reach: 1.7, label: 'eat', act: () => dispatch({ type: 'eat' }) });
-    if (story.carrying === 'watch') list.push({ pos: [2.1, 2.35, 0.76], cone: 0.4, reach: 1.9, label: 'put the watch down', act: () => dispatch({ type: 'place', item: 'watch', room: 'kitchen' }) });
+    if (story.evening === 1 && story.carrying === 'watch') list.push({ pos: [2.1, 2.35, 0.76], cone: 0.4, reach: 1.9, label: 'put the watch down', act: () => dispatch({ type: 'place', item: 'watch', room: 'kitchen' }) });
   }
   if (cur.name === 'bedroom') list.push({ pos: [1.9, 3.2, 0.62], cone: 0.4, reach: 2.1, label: 'sleep', act: () => dispatch({ type: 'sleep' }) });
-  if (cur.name === 'kitchen' && story.carrying === 'rings') list.push({ pos: [2.2, 2.4, 0.76], cone: 0.45, reach: 2.0, label: 'put the rings down', act: () => dispatch({ type: 'place', item: 'rings', room: 'kitchen' }) });
+  if (cur.name === 'hall' && story.evening === 5) {
+    if (!story.carrying) {
+      story.truths.forEach((item, i) => {
+        if (!story.pinned.includes(item)) list.push({ pos: [1.6, 2.24 + i * 0.16, 0.8], cone: 0.16, reach: 1.7, label: `take the ${TRUE_NAMES[item]}`, act: () => takeTruth(item) });
+      });
+    } else {
+      const item = story.carrying;
+      list.push({ pos: [0.9, 7.15, 0.2], cone: 0.6, reach: 2.2, label: `put the ${TRUE_NAMES[item]} by the last door`, act: () => dispatch({ type: 'place', item, room: 'hall' }) });
+    }
+  }
+  if (cur.name === 'living' && story.evening === 4) {
+    if (!story.taken && player.pos[0] > 1.15 && content.guests.canTake(player.pos)) { // not across the arm of the sofa
+      const h = content.guests.held();
+      list.push({ pos: [h[0], h[1], 0.7], cone: 0.5, reach: 1.5, label: 'take what she is holding', act: takeCard });
+    }
+    if (story.carrying === 'card') list.push({ pos: [4.3, 3.3, 1.02], cone: 0.45, reach: 1.9, label: 'put the photograph on the television', act: () => dispatch({ type: 'place', item: 'card', room: 'living' }) });
+  }
+  if (cur.name === 'garden' && story.evening === 3) list.push({ pos: [3.86, 7.2, 1.31], cone: 0.3, reach: 1.7, label: story.dark ? 'turn the sun on' : 'turn the sun off', act: () => dispatch({ type: 'switch' }) });
+  if (cur.name === 'backstage' && story.evening === 3 && !story.carrying && !story.conker) {
+    list.push({ pos: [1.9, 1.06, 0.55], cone: 0.35, reach: 1.8, label: 'take the conker', act: takeConker });
+  }
+  if (cur.name === 'kitchen' && story.evening === 3 && story.carrying === 'conker') list.push({ pos: [0.05, 2.5, 1.0], cone: 0.45, reach: 2.0, label: 'put the conker on the sill', act: () => dispatch({ type: 'place', item: 'conker', room: 'kitchen' }) });
+  if (cur.name === 'bedroom' && story.evening === 3 && !story.carrying && !story.rings && content.rings.parent === world.rooms.bedroom.group) {
+    list.push({ pos: [3.3, 2.75, 0.76], cone: 0.4, reach: 1.8, label: 'take the rings', act: takeRings });
+  }
+  if (cur.name === 'kitchen' && story.evening < 4 && story.carrying === 'rings') list.push({ pos: [2.2, 2.4, 0.76], cone: 0.45, reach: 2.0, label: 'put the rings down', act: () => dispatch({ type: 'place', item: 'rings', room: 'kitchen' }) });
   if (cur.name === 'pantry' && story.evening === 2 && !story.carrying && !story.rings) {
     list.push({ pos: [1.72, 1.15, 1.07], cone: 0.4, reach: 1.7, label: 'take the rings', act: takeRings });
   }
@@ -265,6 +397,24 @@ function interactables() {
   return list;
 }
 
+function takeCard() {
+  content.guests.release();
+  camera.add(content.card);
+  content.card.position.set(0.17, -0.14, -0.4);
+  content.card.rotation.set(-0.15, 0.3, 0.05);
+  content.card.scale.setScalar(1.25);
+  audio?.pickup();
+  dispatch({ type: 'pickup', item: 'card' });
+}
+
+function takeConker() {
+  camera.add(content.conker);
+  content.conker.position.set(0.16, -0.17, -0.42);
+  content.conker.scale.setScalar(1.3);
+  audio?.pickup();
+  dispatch({ type: 'pickup', item: 'conker' });
+}
+
 function takeRings() {
   camera.add(content.rings);
   content.rings.position.set(0.2, -0.19, -0.5);
@@ -272,6 +422,25 @@ function takeRings() {
   content.rings.scale.setScalar(0.85);
   audio?.pickup();
   dispatch({ type: 'pickup', item: 'rings' });
+}
+
+const TRUE_NAMES = { watch: 'watch', rings: 'rings', conker: 'conker', card: 'photograph' };
+const HANDS = {
+  watch: [[0.17, -0.16, -0.36], [1.05, 0.25, 0.1], 1.25], rings: [[0.2, -0.19, -0.5], [0.35, 0.3, 0], 0.85],
+  conker: [[0.16, -0.17, -0.42], [0, 0, 0], 1.3], card: [[0.17, -0.14, -0.4], [-0.15, 0.3, 0.05], 1.25],
+};
+function takeTruth(item) {
+  const before = story.carrying;
+  dispatch({ type: 'pickup', item });
+  if (story.carrying !== item || before === item) return;
+  const mesh = content[item];
+  const [pos, rot, scale] = HANDS[item];
+  camera.add(mesh);
+  mesh.position.set(...pos);
+  mesh.rotation.set(...rot);
+  mesh.scale.setScalar(scale);
+  audio?.pickup();
+  if (audio && item === 'watch') audio.emitters.watch.carried = true;
 }
 
 function takeWatch() {
@@ -300,11 +469,11 @@ function pick(list, eye, fwd) {
 
 // ---------------------------------------------------------------- the Host
 // It stands somewhere you are not looking. At the edge of your vision it is solid; turn towards it and it is not there.
-const HOST_SPOTS = { hall: [0.9, 6.95], kitchen: [0.5, 4.05], bedroom: [2.75, 0.5] };
+const HOST_SPOTS = { hall: [0.9, 6.95], kitchen: [0.5, 4.05], bedroom: [2.75, 0.5], garden: [5.5, 1.1], living: [4.15, 0.5] };
 const host = { active: false, cool: 14, room: null, pos: null, faded: 0 };
 function updateHost(dt, cam, closed) {
   const mesh = content.host;
-  if (!story.ate || ended) { mesh.visible = false; return; }
+  if (!story.ate || ended || story.evening === 5) { mesh.visible = false; return; } // on the last evening it is at its bench
   if (!host.active) {
     host.cool -= dt;
     const spot = HOST_SPOTS[world.current];
@@ -320,10 +489,14 @@ function updateHost(dt, cam, closed) {
   const d = [host.pos[0] - player.pos[0], host.pos[1] - player.pos[1]];
   const dist = Math.hypot(...d);
   const ang = Math.acos(Math.max(-1, Math.min(1, (d[0] * cam.fwd[0] + d[1] * cam.fwd[1]) / (dist * Math.hypot(cam.fwd[0], cam.fwd[1]) || 1))));
-  mesh.rotation.y = Math.atan2(-d[1], -d[0]) - Math.PI / 2;
+  mesh.rotation.y = Math.atan2(-d[1], -d[0]) - Math.PI / 2; // the cut-out always faces you
   const edge = Math.min(1, Math.max(0, (ang - 0.32) / 0.22));
   if (!closed && (ang < 0.32 || dist < 2.8)) host.faded += dt * 5;
   content.hostMat.opacity = edge * edge * (3 - 2 * edge) * Math.max(0, 1 - host.faded);
+  { // fully there, it is a clean cut-out; the dither is only for dissolving
+    const hash = content.hostMat.opacity < 0.99;
+    if (content.hostMat.alphaHash !== hash) { content.hostMat.alphaHash = hash; content.hostMat.alphaTest = hash ? 0 : 0.5; content.hostMat.needsUpdate = true; }
+  }
   if (host.room !== world.current || host.faded >= 1) {
     host.active = false; host.cool = 22 + Math.random() * 26;
     mesh.visible = false;
@@ -333,6 +506,8 @@ function updateHost(dt, cam, closed) {
 // ---------------------------------------------------------------- frame
 const clock = new THREE.Clock();
 let lastRoom = null;
+const voidFog = new THREE.Fog('#7d7d7d', 3, 24);
+let wasClosed = true;
 
 function frame() {
   requestAnimationFrame(frame);
@@ -347,6 +522,23 @@ function frame() {
   eyes.amount = want ? Math.min(1, eyes.amount + dt / 0.14) : Math.max(0, eyes.amount - dt / 0.2);
   const closed = eyes.amount > 0.96;
   if (closed && eyes.atClosed.length) { for (const f of eyes.atClosed.splice(0)) f(); }
+  // the guests turn in the instant the eyes shut
+  if (closed && !wasClosed && story.evening === 4 && world.current === 'living' && !story.taken && content.guests.present) content.guests.blink(player.pos);
+  if (closed && !wasClosed && world.current === 'workshop') content.workshop.blink(player.pos);
+  wasClosed = closed;
+  // evening five: the Host turns round the first time you come close (behind a blink), and walking far enough
+  // out of the front door is leaving
+  if (story.evening === 5 && live) {
+    if (world.current === 'workshop' && !makerCued && Math.hypot(player.pos[0] - 2.8, player.pos[1] - 3.42) < 2.5) {
+      makerCued = true; // once: the game blinks for you, and it has turned round
+      forceBlink(0.35, () => content.workshop.blink(player.pos));
+    }
+    // with nothing pinning it, the last door is wherever the bedroom is: put it back once the other way in has shut
+    if (story.pinned.length === 0 && world.current === 'hall' && world.door('hall', 'bath').state.veil !== 'seen'
+      && (world.other('bedroom', world.door('bedroom', 'hall'))?.door.state.open ?? 0) === 0) stage(0);
+    if (world.current === 'void' && Math.hypot(player.pos[0] - 13, player.pos[1] - 26) > 9) dispatch({ type: 'walkout' });
+  }
+  if (guestReset && (closed || !world.visible.has('living'))) { guestReset = false; content.guests.reset(); }
   const lid = `${eyes.amount * 51}vh`;
   $('lidT').style.height = `calc(${lid} + ${eyes.amount > 0.01 ? 60 : 0}px)`;
   $('lidB').style.height = `calc(${lid} + ${eyes.amount > 0.01 ? 60 : 0}px)`;
@@ -410,10 +602,14 @@ function frame() {
       if (!lamps[i]) return;
       lamps[i].position.copy(toThree(...l.at));
       lamps[i].color.setRGB(...l.color);
-      lamps[i].intensity = l.w * LIGHT_K;
+      lamps[i].intensity = l.w * LIGHT_K * ((cur().lightFactor ?? 1) < 0.1 ? 0 : cur().lightFactor ?? 1);
     });
     for (let i = cur().lights.length; i < lamps.length; i++) lamps[i].intensity = 0;
     scene.environment = cur().env;
+    scene.environmentIntensity = Math.max(0.05, cur().lightFactor ?? 1);
+    // the unbuilt nothing beyond the front door fades to flat grey
+    scene.fog = world.current === 'void' ? voidFog : null;
+    scene.background.set(world.current === 'void' ? '#7d7d7d' : '#000000');
   }
 
   // notes and things to use

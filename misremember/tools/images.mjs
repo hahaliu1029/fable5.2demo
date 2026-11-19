@@ -13,8 +13,28 @@ const SMALL = /^(dinner_plate|family_photo|painting)/;
 
 await mkdir(out, { recursive: true });
 const files = (await readdir(raw)).filter((f) => f.endsWith('.png')).sort();
+// Cut-out figures: keep (or key out) the background, crop to the figure, so the bottom edge is the soles of the shoes.
+async function cutout(file, dest) {
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  let transparent = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 128) transparent += 1;
+  if (transparent < w * h * 0.1) { // no real alpha: the background is flat green, so key it and pull the spill
+    for (let i = 0; i < data.length; i += 4) {
+      const spill = data[i + 1] - Math.max(data[i], data[i + 2]);
+      data[i + 3] = Math.round(255 * Math.min(1, Math.max(0, 1 - (spill - 24) / 56)));
+      if (spill > 0) data[i + 1] = Math.max(data[i], data[i + 2]);
+    }
+  }
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 40) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  await sharp(data, { raw: { width: w, height: h, channels: 4 } }).extract({ left: x0, top: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 })
+    .resize({ height: 1024, withoutEnlargement: true }).webp({ quality: 86, alphaQuality: 90 }).toFile(dest);
+}
+
 for (const f of files) {
   const name = f.replace(/\.png$/, '');
+  if (/^(guest|host|attempt)_/.test(name)) { await cutout(join(raw, f), join(out, `${name}.webp`)); continue; }
   const size = SMALL.test(name) ? 640 : 1024;
   await sharp(join(raw, f)).resize(size, size, { fit: 'inside' }).webp({ quality: 82 }).toFile(join(out, `${name}.webp`));
 }

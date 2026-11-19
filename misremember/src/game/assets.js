@@ -11,7 +11,8 @@ const bytes = (b64) => {
 
 export async function loadAssets(data, renderer) {
   const loader = new GLTFLoader();
-  const [house, props] = await Promise.all([loader.parseAsync(bytes(data.house), ''), loader.parseAsync(bytes(data.props), '')]);
+  const inflate = (b64) => new Response(new Blob([bytes(b64)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const [house, props] = await Promise.all([inflate(data.house), inflate(data.props)].map(async (buf) => loader.parseAsync(await buf, '')));
   const images = {};
   await Promise.all(Object.entries(data.img).map(async ([name, b64]) => {
     const im = new Image();
@@ -27,6 +28,7 @@ export async function loadAssets(data, renderer) {
     if (cache.has(name)) return cache.get(name);
     let t = null;
     if (name === '@grid') t = gridTexture();
+    else if (name === '@static') t = staticTexture();
     else if (images[name]) t = new THREE.Texture(images[name]);
     if (t) {
       t.flipY = false;
@@ -39,6 +41,23 @@ export async function loadAssets(data, renderer) {
     return t;
   };
   return { house: house.scene, props: props.scene, meta: data.meta, tex, has: (name) => Boolean(images[name]) };
+}
+
+// Television snow: redrawn a few times a second through texture.userData.tick().
+function staticTexture() {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 72;
+  const g = c.getContext('2d');
+  const im = g.createImageData(96, 72);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter;
+  t.userData.tick = () => {
+    for (let i = 0; i < im.data.length; i += 4) { const v = 40 + Math.random() * 215; im.data[i] = v * 0.9; im.data[i + 1] = v * 0.95; im.data[i + 2] = v; im.data[i + 3] = 255; }
+    g.putImageData(im, 0, 0);
+    t.needsUpdate = true;
+  };
+  t.userData.tick();
+  return t;
 }
 
 // The look of a room the Host never finished: a modelling-tool test grid.

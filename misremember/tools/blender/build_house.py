@@ -157,6 +157,28 @@ class Builder:
         ret = bmesh.ops.create_uvsphere(self.bm, u_segments=14, v_segments=8, radius=r, matrix=mtx)
         self._finish(ret['verts'], mat, 0.0)
 
+    def absorb(self, me, mat, M=None):
+        """Appends an existing mesh (for example a skinned, subdivided form) to this builder."""
+        n0 = len(self.bm.verts)
+        self.bm.from_mesh(me)
+        self.bm.verts.ensure_lookup_table()
+        new = self.bm.verts[n0:]
+        if M is not None:
+            bmesh.ops.transform(self.bm, matrix=M, verts=new)
+        idx = self.mi(mat)
+        for f in {f for v in new for f in v.link_faces}:
+            f.material_index = idx
+            f.smooth = True
+
+    def beam(self, p0, p1, w, mat, M=None, d=None):
+        """A square-section timber from p0 to p1."""
+        p0, p1 = Vector(p0), Vector(p1)
+        ln = (p1 - p0).length
+        mtx = Matrix.Translation(p0) @ (p1 - p0).to_track_quat('Z', 'Y').to_matrix().to_4x4()
+        if M is not None:
+            mtx = M @ mtx
+        self.box((-w / 2, -(d or w) / 2, 0), (w / 2, (d or w) / 2, ln), mat, 0.003, mtx)
+
     def to_object(self, name, origin=None):
         bm = self.bm
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
@@ -560,6 +582,195 @@ def p_bulb(b, M, s, cx):
     cx.light(M @ Vector((0, 0, h - drop - 0.07)), s.get('w', 20))
 
 
+def skinned(joints, edges, levels=1):
+    """Skeleton (positions, radii) -> one organic mesh via the Skin and Subdivision modifiers."""
+    me = bpy.data.meshes.new('skeleton')
+    me.from_pydata([j[0] for j in joints], edges, [])
+    ob = bpy.data.objects.new('skeleton', me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.modifiers.new('skin', 'SKIN')
+    for i, j in enumerate(joints):
+        me.skin_vertices[0].data[i].radius = j[1] if isinstance(j[1], tuple) else (j[1], j[1])
+        me.skin_vertices[0].data[i].use_root = i == 0
+    ob.modifiers.new('sub', 'SUBSURF').levels = levels
+    done = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(ob)
+    return done
+
+
+def p_tree(b, M, s, cx):
+    """A bare winter tree, grown branch by branch and skinned into one form."""
+    import random
+    rng = random.Random(s.get('seed', 7))
+    top = s.get('top', 2.95)
+    joints = [(Vector((0, 0, 0)), 0.19), (Vector((0, 0, 0.16)), 0.12), (Vector((0.02, 0.0, 0.7)), 0.1), (Vector((-0.015, 0.02, 1.15)), 0.088)]
+    edges = [(0, 1), (1, 2), (2, 3)]
+
+    def grow(parent, p, d, ln, r, depth):
+        q = p + d * ln
+        q.z = min(q.z, top - 0.02 * rng.random())
+        joints.append((q, max(r * 0.7, 0.006)))
+        me = len(joints) - 1
+        edges.append((parent, me))
+        if depth == 0:
+            return
+        for _ in range(2 if depth > 1 or rng.random() < 0.6 else 1):
+            side = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-0.15, 0.5)))
+            nd = (d * 0.8 + side * 0.9 + Vector((0, 0, 0.22))).normalized()
+            grow(me, q, nd, ln * rng.uniform(0.62, 0.8), r * 0.66, depth - 1)
+
+    for k in range(4):
+        a = k * math.pi / 2 + rng.uniform(-0.4, 0.4)
+        grow(3, joints[3][0], Vector((math.cos(a) * 0.8, math.sin(a) * 0.8, 0.62)).normalized(), rng.uniform(0.62, 0.8), 0.075, 5)
+    b.absorb(skinned(joints, edges), 'bark', M)
+    cx.collide(M, (-0.16, -0.16), (0.16, 0.16), 2.9)
+
+
+def p_fence(b, M, s, cx):
+    """Close-board fence a little inside the west, east and south walls, with a gap where something else stands."""
+    w, d, _ = cx.room['size']
+    ins = s.get('inset', 0.3)
+    hgt = s.get('h', 1.5)
+    g0, g1 = s.get('gap', [0, 0])
+    runs = [((ins, ins), (ins, d - 0.02), (1, 0)), ((w - ins, ins), (w - ins, d - 0.02), (-1, 0)), ((ins, ins), (g0, ins), (0, 1)), ((g1, ins), (w - ins, ins), (0, 1))]
+    for (x0, y0), (x1, y1), n in runs:
+        ln = math.hypot(x1 - x0, y1 - y0)
+        if ln < 0.2:
+            continue
+        ax = Vector(((x1 - x0) / ln, (y1 - y0) / ln, 0))
+        nn = Vector((n[0], n[1], 0))
+        o = Vector((x0, y0, 0))
+        k = max(1, round(ln / 0.15))
+        bw = ln / k
+        for i in range(k):
+            c = o + ax * (i + 0.5) * bw + nn * 0.01
+            top = hgt + (0.012 if i % 2 else 0.0)
+            lo = c - ax * (bw / 2 - 0.004) - nn * 0.01
+            hi = c + ax * (bw / 2 - 0.004) + nn * 0.01
+            b.box((min(lo.x, hi.x), min(lo.y, hi.y), 0.03), (max(lo.x, hi.x), max(lo.y, hi.y), top), 'fence', 0.0, M)
+        for z in (0.32, 1.12):
+            lo, hi = o - nn * 0.05, o + ax * ln - nn * 0.01
+            b.box((min(lo.x, hi.x), min(lo.y, hi.y), z), (max(lo.x, hi.x), max(lo.y, hi.y), z + 0.07), 'fence', 0.0, M)
+        for i in range(int(ln / 1.8) + 2):
+            c = o + ax * min(ln, i * 1.8) - nn * 0.09
+            b.box((c.x - 0.045, c.y - 0.045, 0), (c.x + 0.045, c.y + 0.045, hgt + 0.06), 'fence', 0.006, M)
+        lo, hi = o - nn * 0.14, o + ax * ln + nn * 0.03
+        cx.colliders.append([round(min(lo.x, hi.x), 3), round(min(lo.y, hi.y), 3), round(max(lo.x, hi.x), 3), round(max(lo.y, hi.y), 3), hgt])
+
+
+def p_line(b, M, s, cx):
+    ln = s.get('len', 2.6)
+    for y in (0, ln):
+        b.cyl((0, y, 0), 0.028, 0.028, 1.95, 'trim', 12, M)
+        b.cyl((0, y, 1.95), 0.035, 0.035, 0.02, 'trim', 12, M)
+    b.cyl((0, 0, 1.88), 0.004, 0.004, ln, 'trim', 6, M, axis='Y')
+    for y0, wd, z0 in ((0.35, 1.05, 0.72), (1.55, 0.8, 0.95)):
+        n = 14
+        for i in range(n):
+            ya, yb = y0 + wd * i / n, y0 + wd * (i + 1) / n
+            xa, xb = 0.03 * math.sin(i * 0.9), 0.03 * math.sin((i + 1) * 0.9)
+            pts = [M @ Vector((xa, ya, z0)), M @ Vector((xb, yb, z0)), M @ Vector((xb, yb, 1.88)), M @ Vector((xa, ya, 1.88))]
+            b.quad(pts, 'sheet', M.to_3x3() @ Vector((1, 0, 0)))
+    cx.collide(M, (-0.05, 0), (0.05, ln), 1.9)
+
+
+def p_bench(b, M, s, cx):
+    for x in (-0.6, 0.6):
+        b.box((x - 0.03, -0.2, 0), (x + 0.03, 0.2, 0.42), 'fence', 0.004, M)
+        b.beam((x, 0.18, 0.42), (x, 0.27, 0.9), 0.05, 'fence', M)
+    for i in range(4):
+        b.box((-0.7, -0.2 + i * 0.1, 0.42), (0.7, -0.12 + i * 0.1, 0.445), 'fence', 0.004, M)
+    for z in (0.62, 0.76):
+        b.box((-0.7, 0.2 + (z - 0.42) * 0.19, z), (0.7, 0.225 + (z - 0.42) * 0.19, z + 0.09), 'fence', 0.004, M)
+    cx.collide(M, (-0.7, -0.2), (0.7, 0.28), 0.9)
+
+
+def p_stones(b, M, s, cx):
+    for i, (x, y) in enumerate(s['at_each']):
+        b.cyl((x, y, 0), 0.16 + 0.03 * (i % 2), 0.18 + 0.03 * (i % 2), 0.022, 'stone', 28, None)
+
+
+def p_brace(b, M, s, cx):
+    """The timber prop behind a scenery flat: upright against the wall at y=0, raking back to the floor."""
+    b.beam((0, 0.03, 0), (0, 0.03, 2.7), 0.06, 'fence', M)
+    b.beam((0, 0.0, 0.03), (0, 1.35, 0.03), 0.06, 'fence', M)
+    b.beam((0, 1.3, 0.06), (0, 0.06, 2.5), 0.05, 'fence', M)
+    b.box((-0.12, 1.05, 0.06), (0.12, 1.3, 0.16), 'coat_a', 0.03, M)
+    cx.collide(M, (-0.1, 0), (0.1, 1.35), 1.0)
+
+
+def p_easel(b, M, s, cx):
+    for sx in (-1, 1):
+        b.beam((sx * 0.34, 0.0, 0), (sx * 0.07, 0.16, 1.85), 0.035, 'fence', M)
+    b.beam((0, 0.62, 0), (0, 0.16, 1.8), 0.035, 'fence', M)
+    b.box((-0.36, -0.03, 0.78), (0.36, 0.06, 0.81), 'fence', 0.003, M)
+    wd, ht = s.get('size', [0.84, 0.63])
+    tilt = M @ Matrix.Translation((0, -0.028, 0.81)) @ Matrix.Rotation(math.radians(-9.5), 4, 'X')
+    b.box((-wd / 2, -0.012, 0), (wd / 2, 0.012, ht), s['mat'], 0.0, tilt)
+    cx.collide(M, (-0.38, -0.05), (0.38, 0.64), 1.8)
+
+
+def p_paint(b, M, s, cx):
+    for x, y, mat, h in ((0, 0, 'tin_c', 0.13), (0.2, 0.06, 'tin_b', 0.13), (0.08, 0.22, 'tin_a', 0.1), (-0.17, 0.17, 'metal', 0.16)):
+        b.cyl((x, y, 0), 0.075, 0.075, h, mat, 16, M)
+        b.cyl((x, y, h), 0.078, 0.078, 0.006, 'metal', 16, M)
+    b.box((-0.03, -0.26, 0.0), (0.22, -0.2, 0.012), 'fence', 0.003, M)
+    cx.collide(M, (-0.25, -0.1), (0.28, 0.3), 0.16)
+
+
+def p_stool(b, M, s, cx):
+    b.cyl((0, 0, 0.5), 0.17, 0.17, 0.03, 'fence', 20, M)
+    for k in range(3):
+        a = k * 2.094
+        b.beam((math.cos(a) * 0.2, math.sin(a) * 0.2, 0), (math.cos(a) * 0.1, math.sin(a) * 0.1, 0.5), 0.03, 'fence', M)
+    cx.collide(M, (-0.2, -0.2), (0.2, 0.2), 0.53)
+
+
+def p_sofa(b, M, s, cx):
+    """Three-seater, back along +y (against the wall), seat towards -y."""
+    w = s.get('w', 2.0)
+    b.box((-w / 2, -0.42, 0.06), (w / 2, 0.42, 0.3), 'sofa', 0.03, M)
+    for x in (-w / 2 + 0.02, w / 2 - 0.2):
+        b.box((x, -0.44, 0.06), (x + 0.18, 0.42, 0.62), 'sofa', 0.06, M)
+    sw = (w - 0.4) / 3
+    for i in range(3):
+        x0 = -w / 2 + 0.2 + i * sw
+        b.box((x0 + 0.008, -0.43, 0.28), (x0 + sw - 0.008, 0.2, 0.46), 'sofa', 0.055, M)
+        b.box((x0 + 0.008, 0.14, 0.42), (x0 + sw - 0.008, 0.4, 0.86), 'sofa', 0.07, M)
+    b.box((-w / 2 + 0.3, 0.1, 0.6), (w / 2 - 0.3, 0.44, 0.885), 'blanket', 0.03, M)
+    for x in (-w / 2 + 0.08, w / 2 - 0.08):
+        for y in (-0.36, 0.36):
+            b.cyl((x, y, 0), 0.025, 0.03, 0.06, 'wood_dark', 10, M)
+    cx.collide(M, (-w / 2, -0.44), (w / 2, 0.44), 0.86)
+
+
+def p_tv(b, M, s, cx):
+    """A television on a low cabinet, screen towards -y."""
+    b.box((-0.5, -0.2, 0.0), (0.5, 0.2, 0.46), 'wood_dark', 0.008, M)
+    for sx in (-1, 1):
+        b.box((sx * 0.25 - 0.22, -0.208, 0.05), (sx * 0.25 + 0.22, -0.2, 0.41), 'wood_dark', 0.005, M)
+        b.ball((sx * 0.05, -0.215, 0.23), 0.014, 'brass', M)
+    b.box((-0.36, -0.2, 0.47), (0.36, 0.2, 0.99), 'wood_dark', 0.02, M)
+    b.box((-0.33, -0.212, 0.5), (0.16, -0.2, 0.96), 'black', 0.012, M)
+    pts = [M @ Vector(v) for v in ((-0.305, -0.2135, 0.525), (0.135, -0.2135, 0.525), (0.135, -0.2135, 0.935), (-0.305, -0.2135, 0.935))]
+    b.quad(pts, 'tv', M.to_3x3() @ Vector((0, -1, 0)))
+    for z in (0.62, 0.74, 0.86):
+        b.cyl((0.26, -0.215, z), 0.022, 0.022, 0.016, 'metal', 14, M, axis='Y')
+    for sx in (-1, 1):
+        b.beam((0.0, 0.05, 0.99), (sx * 0.22, 0.05, 1.42), 0.008, 'metal', M)
+    cx.collide(M, (-0.5, -0.22), (0.5, 0.2), 1.0)
+
+
+def p_coffee(b, M, s, cx):
+    b.box((-0.5, -0.26, 0.36), (0.5, 0.26, 0.39), 'wood_dark', 0.008, M)
+    b.box((-0.44, -0.2, 0.12), (0.44, 0.2, 0.135), 'wood_dark', 0.004, M)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.box((sx * 0.44 - 0.02, sy * 0.2 - 0.02, 0), (sx * 0.44 + 0.02, sy * 0.2 + 0.02, 0.36), 'wood_dark', 0.003, M)
+    b.cyl((0.2, 0.05, 0.39), 0.07, 0.085, 0.035, 'china', 20, M)
+    cx.collide(M, (-0.5, -0.26), (0.5, 0.26), 0.4)
+
+
 def p_plinth(b, M, s, cx):
     b.box((-0.17, -0.17, 0), (0.17, 0.17, 0.9), 'unbuilt', 0.0, M)
     cx.collide(M, (-0.17, -0.17), (0.17, 0.17), 0.9)
@@ -619,7 +830,7 @@ def build_room(name, room):
                 if s1 + 0.26 < wl.L:
                     wl.box(b, s1 + 0.16, s1 + 0.245, -0.009, 0.0, 1.27, 1.355, 'plastic_cream', 0.003)
                     wl.box(b, s1 + 0.192, s1 + 0.213, -0.016, -0.009, 1.295, 1.33, 'plastic_cream', 0.003)
-            for ww in wins:
+            for ww in (wins if room.get('curtains', True) else []):
                 s0, s1, z0, z1 = ww['at'] - ww['w'] / 2, ww['at'] + ww['w'] / 2, ww['sill'], ww['sill'] + ww['h']
                 rod = wl.P(s0 - 0.24, -0.07, z1 + 0.1)
                 rod2 = wl.P(s1 + 0.24, -0.07, z1 + 0.1)
@@ -640,7 +851,7 @@ def build_room(name, room):
                     wl.box(b, at, c0, -0.016, 0.0, 0.0, 0.11, 'trim', 0.004)
                 at = c1
     for s in room.get('props', []):
-        M = Matrix.Translation((s['at'][0], s['at'][1], 0)) @ Matrix.Rotation(math.radians(s.get('rot', 0)), 4, 'Z')
+        M = Matrix.Translation((s['at'][0], s['at'][1], s.get('lift', 0))) @ Matrix.Rotation(math.radians(s.get('rot', 0)), 4, 'Z')
         PROPS[s['p']](b, M, s, cx)
     for lt in room.get('lights', []):
         cx.light(lt['at'], lt['w'], lt.get('color', WARM), lt.get('r', 0.05))
@@ -809,7 +1020,14 @@ def build_props():
         for f in {f for v in ret['verts'] for f in v.link_faces}:
             f.normal_flip()
     out.append(b.to_object('rings'))
+    b = Builder()
+    b.ball((0, 0, 0.017), 0.017, 'conker')
+    b.ball((0.004, -0.003, 0.024), 0.0115, 'linen')
+    out.append(b.to_object('conker'))
     out.append(build_host())
+    b = Builder()
+    b.box((-0.045, -0.0015, -0.06), (0.045, 0.0015, 0.06), 'card', 0.0)
+    out.append(b.to_object('card'))
     return out
 
 

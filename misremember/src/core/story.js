@@ -18,10 +18,27 @@ export const NOTES = {
   pantry: 'PANTRY.\nIT IS BEHIND YOU.\nIT IS ALWAYS\nBEHIND YOU.',
   three: 'THREE.\nI DID NOT\nMAKE THESE.',
   her: 'THEN I MADE HER.\nYOU LOOKED\nLONELY IN IT.',
+  out: 'YOU KEEP LOOKING OUT.\nSO I MADE OUT.',
+  frontdoor: 'OUTSIDE.\n(it is finished)',
+  sun: 'SUN.\nPLEASE LEAVE IT ON.',
+  windows: 'I ONLY HAD\nTHE WINDOWS.',
+  pocket: 'THIS WAS IN\nYOUR POCKET.',
+  never: 'I NEVER SAW OUTSIDE.\nYOU ONLY EVER\nLOOKED THROUGH.',
+  came: 'THEY CAME.\nI ASKED THEM TO.',
+  shy: 'THEY ARE SHY.\nTHEY ONLY TURN\nWHEN YOU BLINK.',
+  hold: 'SHE NEEDS\nSOMETHING TO HOLD.',
+  only: 'THEY WERE ONLY EVER\nTHE PHOTOGRAPH.\nI AM SORRY.',
+  last: 'THERE IS ONE ROOM\nI COULD NOT FINISH.\nIT WILL NOT HOLD.',
+  gathered: 'THESE ARE TRUE.\nI DID NOT MAKE THEM.\nTAKE THEM TO\nTHE LAST DOOR.',
+  untrue: 'YOU LEFT NOTHING TRUE.\nTHEN THIS IS\nALL THERE IS.',
+  took: 'OUTSIDE WAS WRONG.\nI TOOK IT DOWN.',
+  yourself: 'YOU NEVER\nREMEMBERED YOURSELF.\nI HAD NOTHING\nTO GO ON.',
+  show: 'WILL YOU STAY\nAND SHOW ME?\n(yes?)',
+  go: 'THEN GO.\nTHE DOOR IS\nREAL NOW.',
 };
 
 export function initial() {
-  return { evening: 1, dinner: 'asked', ate: false, bedDoor: false, carrying: null, anchored: [], seenBedroom: false, done: false, watch: 'left', count: 6, answers: 0, rings: false };
+  return { evening: 1, dinner: 'asked', ate: false, bedDoor: false, carrying: null, anchored: [], seenBedroom: false, done: false, watch: 'left', count: 6, answers: 0, rings: false, outside: false, dark: false, conker: false, met: false, taken: false, card: false, truths: [], pinned: [], saw: false, asked: false, refused: false };
 }
 
 const WORD = { 3: 'THREE', 4: 'FOUR', 5: 'FIVE', 6: 'SIX', 7: 'SEVEN', 8: 'EIGHT' };
@@ -83,8 +100,171 @@ function advance2(state, ev) {
       break;
     case 'sleep':
       if (s.answers === 0) { fx.push({ type: 'say', text: 'Not yet. The table is waiting to be counted.' }); break; }
+      s.carrying = null;
+      s.evening = 3;
+      fx.push({ type: 'night', evening: 3, rings: s.rings });
+      break;
+    default:
+  }
+  return { state: s, effects: fx };
+}
+
+// Evening 3, OUTSIDE: the front door opens onto a garden that is a room. The sky has a switch; behind the scenery
+// are the window views on easels, and a conker that really did come from outside.
+function advance3(state, ev) {
+  const s = { ...state, anchored: [...state.anchored] };
+  const fx = [];
+  const note = (id, text, show = true, ask = false) => fx.push({ type: 'note', id, text, show, ask });
+  switch (ev.type) {
+    case 'wake':
+      for (const id of ['evening2', 'doors', 'pantry']) note(id, '', false);
+      note('count', '', s.rings); // an unanswered recount does not carry over; a settled "THREE." stays
+      for (const id of ['out', 'frontdoor', 'sun', 'windows', 'pocket']) note(id, NOTES[id]);
+      fx.push({ type: 'drift', id: 'kitchen.window', value: 2 });
+      fx.push({ type: 'drift', id: 'bedroom.window', value: 2 });
+      break;
+    case 'enter':
+      if (ev.room === 'garden' && !s.outside) {
+        s.outside = true;
+        fx.push({ type: 'drift', id: 'kitchen.window', value: 3 });
+      }
+      break;
+    case 'switch':
+      s.dark = !s.dark;
+      fx.push({ type: 'sun', on: !s.dark });
+      break;
+    case 'pickup':
+      s.carrying = ev.item;
+      if (ev.item === 'rings') { fx.push({ type: 'say', text: 'Three napkin rings. One each.' }); break; }
+      fx.push({ type: 'say', text: 'A conker. It still smells of outside.' });
+      fx.push({ type: 'drift', id: 'kitchen.window', value: 4 });
+      break;
+    case 'place':
+      if (s.carrying !== ev.item) break;
+      s.carrying = null;
+      if (ev.item === 'rings') { // slept holding them last night: they still settle the table
+        s.rings = true;
+        fx.push({ type: 'truth', id: 'kitchen.chairs', value: 3 });
+        fx.push({ type: 'truth', id: 'kitchen.photo', value: 4 });
+        fx.push({ type: 'truth', id: 'kitchen.frames', value: 1 });
+        fx.push({ type: 'anchor', room: ev.room, item: ev.item });
+        break;
+      }
+      s.conker = true;
+      fx.push({ type: 'truth', id: 'kitchen.window', value: 'blank' });
+      fx.push({ type: 'truth', id: 'bedroom.window', value: 'blank' });
+      fx.push({ type: 'anchor', room: ev.room, item: ev.item });
+      break;
+    case 'drifted':
+      if (ev.id === 'kitchen.window' && ev.value === 'blank') note('never', NOTES.never);
+      break;
+    case 'sleep':
+      if (!s.outside) { fx.push({ type: 'say', text: 'Not yet. The front door is open.' }); break; }
+      if (s.carrying === 'conker') { fx.push({ type: 'say', text: 'Not while you are holding the conker. Put it where it can see out.' }); break; }
+      s.dark = false; // the sun is back on in the morning
+      s.carrying = null;
+      s.evening = 4;
+      fx.push({ type: 'night', evening: 4, conker: s.conker });
+      break;
+    default:
+  }
+  return { state: s, effects: fx };
+}
+
+// Evening 4, GUESTS: the family photograph is standing in the living room. They only turn when you blink, and the
+// girl is holding the one true picture: you, alone.
+function advance4(state, ev) {
+  const s = { ...state, anchored: [...state.anchored] };
+  const fx = [];
+  const note = (id, text, show = true, ask = false) => fx.push({ type: 'note', id, text, show, ask });
+  switch (ev.type) {
+    case 'wake':
+      for (const id of ['out', 'frontdoor']) note(id, '', false);
+      for (const id of ['came', 'shy', 'hold']) note(id, NOTES[id]);
+      fx.push({ type: 'set', id: 'living.guests', value: 4 });
+      break;
+    case 'enter':
+      if (ev.room === 'living') s.met = true;
+      else fx.push({ type: 'guests', mode: 'reset' }); // out of sight, they go back to facing the wall
+      break;
+    case 'pickup':
+      s.carrying = ev.item;
+      s.taken = true;
+      note('hold', '', false);
+      fx.push({ type: 'say', text: "A photograph. Just you. On the back: 'our only one'." });
+      break;
+    case 'place':
+      if (s.carrying !== ev.item) break;
+      s.carrying = null;
+      s.card = true;
+      fx.push({ type: 'truth', id: 'living.guests', value: 0 });
+      fx.push({ type: 'anchor', room: ev.room, item: ev.item });
+      break;
+    case 'drifted':
+      if (ev.id === 'living.guests' && ev.value === 0) { note('only', NOTES.only); note('shy', '', false); note('came', '', false); }
+      break;
+    case 'sleep':
+      if (!s.met) { fx.push({ type: 'say', text: 'Not yet. Someone is in the living room.' }); break; }
+      if (s.carrying === 'card') { fx.push({ type: 'say', text: 'Not while you are holding the photograph. It belongs in the living room.' }); break; }
+      // what was set down on earlier evenings is what the Host can gather for the last door
+      s.truths = [s.watch === 'placed' && 'watch', s.rings && 'rings', s.conker && 'conker', s.card && 'card'].filter(Boolean);
+      s.carrying = null;
+      s.evening = 5;
+      fx.push({ type: 'night', evening: 5, card: s.card, truths: s.truths });
+      break;
+    default:
+  }
+  return { state: s, effects: fx };
+}
+
+// Evening 5, THE ROOM YOU NEVER REMEMBERED. Each true thing put down by the last door pins it a little more:
+// one and it stays when looked at, two and it opens, three and there is light behind it, four and it holds.
+const PINNED = ['', 'The door stays.', 'The door opens.', 'There is light behind it.', 'It holds.'];
+
+function advance5(state, ev) {
+  const s = { ...state, anchored: [...state.anchored], pinned: [...state.pinned] };
+  const fx = [];
+  const note = (id, text, show = true, ask = false) => fx.push({ type: 'note', id, text, show, ask });
+  switch (ev.type) {
+    case 'wake':
+      for (const id of ['came', 'shy', 'hold', 'sun']) note(id, '', false);
+      note('last', NOTES.last);
+      note('took', NOTES.took);
+      if (s.truths.length) note('gathered', NOTES.gathered); else note('untrue', NOTES.untrue);
+      fx.push({ type: 'stage', pins: 0 });
+      break;
+    case 'pickup':
+      if (!s.truths.includes(ev.item) || s.pinned.includes(ev.item) || s.carrying) break;
+      s.carrying = ev.item;
+      break;
+    case 'place':
+      if (!ev.item || s.carrying !== ev.item || ev.room !== 'hall' || !s.truths.includes(ev.item) || s.pinned.includes(ev.item)) break;
+      s.carrying = null;
+      s.pinned.push(ev.item);
+      fx.push({ type: 'pin', item: ev.item, index: s.pinned.length - 1 });
+      fx.push({ type: 'stage', pins: s.pinned.length });
+      fx.push({ type: 'say', text: PINNED[s.pinned.length] });
+      break;
+    case 'enter':
+      if (ev.room !== 'workshop') break;
+      if (!s.saw) { s.saw = true; note('yourself', NOTES.yourself); }
+      // the question waits for all four, however many times you have been in before
+      if (s.pinned.length === 4 && !s.asked) { s.asked = true; note('show', NOTES.show, true, true); }
+      break;
+    case 'answer':
+      if (ev.note !== 'show' || s.done) break;
+      if (ev.value === 'yes') { s.done = true; fx.push({ type: 'end', ending: 'teach' }); }
+      else { s.refused = true; note('show', NOTES.go); }
+      break;
+    case 'walkout':
+      if (s.done) break;
       s.done = true;
-      fx.push({ type: 'end', evening: 2, anchored: s.rings });
+      fx.push({ type: 'end', ending: 'leave', blessed: s.refused, saw: s.saw });
+      break;
+    case 'sleep':
+      if (s.carrying) { fx.push({ type: 'say', text: 'Not while you are holding something true.' }); break; }
+      s.done = true;
+      fx.push({ type: 'end', ending: 'stay', saw: s.saw });
       break;
     default:
   }
@@ -92,6 +272,9 @@ function advance2(state, ev) {
 }
 
 export function advance(state, ev) {
+  if (state.evening === 5) return advance5(state, ev);
+  if (state.evening === 4) return advance4(state, ev);
+  if (state.evening === 3) return advance3(state, ev);
   if (state.evening === 2) return advance2(state, ev);
   const s = { ...state, anchored: [...state.anchored] };
   const fx = [];

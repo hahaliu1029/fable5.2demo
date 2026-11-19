@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { toThree, wallYaw } from './world.js';
 import { NOTES } from '../core/story.js';
+import { createGuests } from '../core/guests.js';
 
 const INK = '#2a2317';
 
@@ -103,6 +104,25 @@ export function populate(world, assets) {
   addNote('pantry', 'kitchen', [1.3, 0, 1.45], { wall: [0, 1], show: false, size: 0.26 });
   addNote('three', 'pantry', [0.2, 2.3, 1.4], { wall: [0, -1], size: 0.22 });
   addNote('her', 'kitchen', [2.2, 0, 1.5], { wall: [0, 1], show: false, size: 0.26 });
+  // evening three
+  addNote('out', 'bedroom', [3.25, 1.98, 0.74], { yaw: -Math.PI / 2, show: false });
+  addNote('frontdoor', 'hall', [1.8, 0.2, 1.42], { wall: [-1, 0], show: false, size: 0.2 });
+  addNote('sun', 'garden', [4.16, 7.2, 1.45], { wall: [0, -1], show: false, size: 0.22 });
+  addNote('windows', 'backstage', [1.8, 0, 1.5], { wall: [0, 1], show: false, size: 0.3 });
+  addNote('pocket', 'backstage', [1.83, 1.21, 0.532], { yaw: Math.PI, show: false, size: 0.15 });
+  addNote('never', 'kitchen', [0, 3.6, 1.5], { wall: [1, 0], show: false, size: 0.26 });
+  // evening four
+  addNote('came', 'hall', [0, 6.62, 1.45], { wall: [1, 0], show: false, size: 0.22 });
+  addNote('shy', 'living', [4.6, 2.05, 1.45], { wall: [-1, 0], show: false, size: 0.26 });
+  addNote('hold', 'living', [2.85, 2.5, 0.39], { yaw: -Math.PI / 2, show: false, size: 0.2 });
+  addNote('only', 'living', [0, 3.45, 1.5], { wall: [1, 0], show: false, size: 0.28 });
+  // evening five
+  addNote('last', 'bedroom', [3.25, 1.98, 0.74], { yaw: -Math.PI / 2, show: false });
+  addNote('gathered', 'hall', [1.8, 3.05, 1.42], { wall: [-1, 0], show: false, size: 0.24 });
+  addNote('untrue', 'hall', [1.8, 3.05, 1.42], { wall: [-1, 0], show: false, size: 0.24 });
+  addNote('took', 'hall', [1.8, 0.2, 1.42], { wall: [-1, 0], show: false, size: 0.2 });
+  addNote('yourself', 'workshop', [2.25, 4.1, 0.742], { yaw: 0, show: false, size: 0.2 });
+  addNote('show', 'workshop', [3.3, 3.95, 0.742], { yaw: 0, text: '...', show: false, size: 0.22 });
 
   // soft contact shadow for loose furniture, so it sits in the baked light instead of floating on it
   const blobCanvas = document.createElement('canvas');
@@ -198,6 +218,77 @@ export function populate(world, assets) {
   const setPaintings = (n) => paintings.forEach((f, i) => { f.visible = i < n - 1; });
   const setDoors = (n) => ['extra1', 'extra2'].forEach((id, i) => { if (i < n) world.door('hall', id).state.veil = 'none'; });
 
+  // ------------------------------------------------------------ the conker (the third true thing) and the windows
+  const conker = spawn('backstage', 'conker');
+  conker.traverse((m) => { if (m.isMesh) m.material = m.material.clone(); });
+  put(conker, 1.9, 1.06, 0.532);
+  const view = (name, fallback) => assets.tex(assets.has(name) ? name : fallback, { wrap: 'clamp' });
+  const kitchenGlass = R.kitchen.mats.baked('win_garden');
+  const bedroomGlass = R.bedroom.mats.baked('win_street');
+  const setKitchenWindow = (v) => { kitchenGlass.map = v === 'blank' ? view('canvas_blank', 'window_garden') : view(v === 1 ? 'window_garden' : `window_garden_${v}`, 'window_garden'); };
+  const setBedroomWindow = (v) => { bedroomGlass.map = v === 'blank' ? view('canvas_blank', 'window_street') : view(v === 1 ? 'window_street' : `window_street_${v}`, 'window_street'); };
+
+  // ------------------------------------------------------------ the guests (evening four) and the photograph
+  // They are the family photograph standing up: life-size cut-outs, a photographed front and a photographed back,
+  // with nothing in between. Edge-on there is nothing there at all.
+  const ROW = [['man', 1.8, [1.55, 3.25]], ['woman', 1.66, [1.55, 2.65]], ['boy', 1.27, [1.55, 2.05]], ['girl', 1.14, [1.55, 1.45]]];
+  const guestLogic = createGuests(ROW.map(([id, , pos]) => ({ id, pos, home: Math.PI })));
+  const cardMat = new THREE.MeshStandardMaterial({ map: assets.tex('photo_alone', { wrap: 'clamp' }), roughness: 0.6 }); // carried between rooms, so not tied to one room's portal
+  const card = spawn('living', 'card', { card: cardMat });
+  card.visible = false; // until it is taken, it is only in her photograph
+  let cardHeld = true;
+  const side = (name, h, facing, roomName = 'living') => {
+    const t = assets.tex(name, { wrap: 'clamp' });
+    const w = t ? (h * t.image.width) / t.image.height : h * 0.4;
+    const geo = new THREE.PlaneGeometry(w, h);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); // textures here are unflipped (glTF convention)
+    const mat = R[roomName].mats.register(new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, roughness: 1, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: 0.22 }));
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(0, h / 2, facing * 0.002);
+    if (facing < 0) m.rotation.y = Math.PI; // the front looks along the figure's facing direction (-z)
+    return m;
+  };
+  const guestGroups = ROW.map(([id, h, pos]) => {
+    const g = new THREE.Group();
+    R.living.group.add(g);
+    const front = side(`guest_${id}_front`, h, -1);
+    const back = side(`guest_${id}_back`, h, 1);
+    const shadow = blob('living', 0.62);
+    shadow.scale.set(1, 0.45, 1);
+    g.add(front, back, shadow);
+    put(g, pos[0], pos[1], 0);
+    g.visible = false;
+    return { id, g, back };
+  });
+  const girlBack = guestGroups[3].back.material;
+  const girlBackMaps = { empty: girlBack.map, holding: assets.tex(assets.has('guest_girl_back_holding') ? 'guest_girl_back_holding' : 'guest_girl_back', { wrap: 'clamp' }) };
+  const livingBase = R.living.colliders.length;
+  let guestCount = 0;
+  const syncGuests = () => {
+    guestLogic.guests.forEach((x, i) => {
+      guestGroups[i].g.rotation.y = x.yaw - Math.PI / 2;
+      // the girl: once she has turned to look at you, what she holds is behind her back
+      if (i === 3) { const m = x.turned && cardHeld ? girlBackMaps.holding : girlBackMaps.empty; girlBack.map = m; girlBack.emissiveMap = m; }
+    });
+  };
+  const setGuests = (n) => {
+    guestCount = n;
+    R.living.colliders.length = livingBase;
+    guestGroups.forEach(({ g }, i) => {
+      g.visible = n > 0;
+      const [x, y] = ROW[i][2];
+      if (n > 0) R.living.colliders.push([x - 0.19, y - 0.19, x + 0.19, y + 0.19, 1.7]);
+    });
+    // the strip between the row and the sofa is too narrow to stand in: close it so nobody gets wedged there
+    if (n > 0) R.living.colliders.push([0.9, 1.26, 1.37, 3.44, 1.0]);
+    syncGuests();
+  };
+  syncGuests();
+  put(spawn('living', 'frame_painting', { pic: picture('living', 'painting_lake') }), 0, 2.2, 1.62, wallYaw([1, 0]));
+  const tvScreen = assets.tex('@static');
+  let tvClock = 0;
+
   // ------------------------------------------------------------ the napkin rings (the second true thing)
   const rings = spawn('pantry', 'rings');
   rings.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.side = THREE.DoubleSide; } });
@@ -229,15 +320,47 @@ export function populate(world, assets) {
   };
 
   // ------------------------------------------------------------ the Host
-  // dissolves in a stochastic dither rather than fading like glass
-  const hostMats = {
-    host_cloth: new THREE.MeshStandardMaterial({ color: '#17140f', roughness: 0.95, alphaHash: true, opacity: 0 }),
-    host_skin: new THREE.MeshStandardMaterial({ color: '#b8a892', roughness: 0.7, alphaHash: true, opacity: 0 }),
-  };
-  const host = templates.host.clone(true);
-  host.traverse((m) => { if (m.isMesh) m.material = hostMats[m.material.name] ?? hostMats.host_cloth; });
-  const hostMat = { set opacity(v) { hostMats.host_cloth.opacity = v; hostMats.host_skin.opacity = v; }, get opacity() { return hostMats.host_cloth.opacity; } };
+  // A figure cut out of the window paintings: the family are photographs, the Host is paint. At the edge of vision
+  // it dissolves in a stochastic dither rather than fading like glass.
+  const hostTex = assets.tex('host_front', { wrap: 'clamp' });
+  const hostFade = new THREE.MeshStandardMaterial({ map: hostTex, roughness: 1, alphaHash: true, opacity: 0, emissive: '#ffffff', emissiveMap: hostTex, emissiveIntensity: 0.12, side: THREE.DoubleSide });
+  const host = new THREE.Group();
+  {
+    const h = 2.08;
+    const geo = new THREE.PlaneGeometry(hostTex ? (h * hostTex.image.width) / hostTex.image.height : 0.6, h);
+    for (let i = 0; i < geo.attributes.uv.count; i++) geo.attributes.uv.setY(i, 1 - geo.attributes.uv.getY(i));
+    const m = new THREE.Mesh(geo, hostFade);
+    m.position.y = h / 2;
+    m.rotation.y = Math.PI;
+    host.add(m);
+  }
+  const hostMat = hostFade;
   host.visible = false;
+
+  // ------------------------------------------------------------ the workshop (evening five)
+  // The Host at its bench, in plain view at last, and its attempts at you: none of them right.
+  const maker = new THREE.Group();
+  R.workshop.group.add(maker);
+  maker.add(side('host_front', 2.08, -1, 'workshop'), side('host_back', 2.08, 1, 'workshop'));
+  for (const m of maker.children) m.material.emissiveIntensity = 0.06; // it stands right under the bulb
+  put(maker, 2.8, 3.42, 0, Math.PI / 2 - Math.PI / 2); // facing the bench (north)
+  R.workshop.colliders.push([2.6, 3.22, 3.0, 3.62, 2.0]);
+  const ATTEMPTS = [['blank', 1.27, [0.75, 2.5]], ['tall', 1.98, [1.35, 1.25]], ['sketch', 1.27, [4.85, 2.5]], ['clay', 1.27, [4.25, 1.25]], ['closed', 1.27, [1.75, 3.3]]];
+  const attempts = ATTEMPTS.map(([id, h, pos]) => {
+    const g = new THREE.Group();
+    R.workshop.group.add(g);
+    const sh = blob('workshop', 0.6);
+    sh.scale.set(1, 0.45, 1);
+    g.add(side(`attempt_${id}`, h, -1, 'workshop'), side(`attempt_${id}`, h, 1, 'workshop'), sh);
+    put(g, pos[0], pos[1], 0);
+    R.workshop.colliders.push([pos[0] - 0.17, pos[1] - 0.17, pos[0] + 0.17, pos[1] + 0.17, 1.6]);
+    return { g, pos };
+  });
+  const faceAll = (at) => {
+    for (const a of attempts) a.g.rotation.y = Math.atan2(at[1] - a.pos[1], at[0] - a.pos[0]) - Math.PI / 2;
+  };
+  faceAll([2.8, 0]); // they wait facing the door
+  let makerTurned = false;
 
   // ------------------------------------------------------------ drift slots
   const slots = {
@@ -245,6 +368,9 @@ export function populate(world, assets) {
     'kitchen.chairs': { room: 'kitchen', value: 4, center: [2.2, 2.3, 0.6], radius: 1.5, also: [[[0.42, 0.42, 0.5], 0.7], [[4.0, 2.75, 0.5], 0.7]], apply: setChairs },
     'kitchen.frames': { room: 'kitchen', value: 1, center: [3.2, 0, 1.52], radius: 0.95, apply: setFrames },
     'hall.paintings': { room: 'hall', value: 1, center: [0, 4.1, 1.6], radius: 0.6, also: [[[1.8, 5.1, 1.5], 0.4], [[0, 3.1, 1.5], 0.4]], apply: setPaintings },
+    'kitchen.window': { room: 'kitchen', value: 1, center: [0, 2.4, 1.57], radius: 1.0, apply: setKitchenWindow },
+    'bedroom.window': { room: 'bedroom', value: 1, center: [3.6, 2.3, 1.55], radius: 0.9, apply: setBedroomWindow },
+    'living.guests': { room: 'living', value: 0, center: [1.55, 2.35, 0.9], radius: 1.5, apply: setGuests },
     'hall.doors': { room: 'hall', value: 0, center: [0, 0.95, 1.0], radius: 1.15, also: [[[1.8, 6.2, 1.0], 1.15]], apply: setDoors },
     'kitchen.clock': { room: 'kitchen', value: 12, center: [4.4, 3.4, 1.95], radius: 0.3, apply: setClock },
     // every frame on that wall shows the same photograph, so all of them must be off screen
@@ -253,10 +379,24 @@ export function populate(world, assets) {
   };
 
   return {
-    notes, setNote, slots, plate, watch, watchMats, host, hostMat, rings,
+    notes, setNote, slots, plate, watch, watchMats, host, hostMat, rings, conker, card,
+    guests: {
+      get present() { return guestCount > 0; },
+      blink(at) { guestLogic.blink(at); syncGuests(); },
+      reset() { guestLogic.reset(); syncGuests(); },
+      canTake: (at) => cardHeld && guestCount > 0 && guestLogic.canTake('girl', at),
+      held: () => guestLogic.held('girl'),
+      release() { cardHeld = false; card.visible = true; syncGuests(); },
+    },
+    workshop: {
+      // every blink in there, the attempts are facing you; the first time you come close, so is the Host
+      blink(at) { faceAll(at); if (Math.hypot(at[0] - 2.8, at[1] - 3.42) < 2.9) { makerTurned = true; maker.rotation.y = Math.atan2(at[1] - 3.42, at[0] - 2.8) - Math.PI / 2; } },
+      get turned() { return makerTurned; },
+    },
     // the table is laid for everyone from the second evening on; yesterday's dinner plate is cleared away
     layTable() { laid = true; plate.visible = false; cutlery.visible = false; setChairs(chairCount); },
     update() {
+      if (performance.now() - tvClock > 90) { tvClock = performance.now(); tvScreen?.userData.tick(); }
       const now = new Date();
       const h = now.getHours() + now.getMinutes() / 60;
       handH.rotation.z = -((h % clockHours) / clockHours) * Math.PI * 2;
